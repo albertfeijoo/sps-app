@@ -950,19 +950,20 @@ function loadLame() {
 }
 setTimeout(() => loadLame().catch(() => {}), 4000);   // se precarga para poder convertir sin conexión
 const isMp3 = m => /mpeg|mp3/.test(m || '');
+const needsMp3 = m => /webm|ogg|opus/.test(m || '');
 // Decodifica, iguala el volumen (pico a -1 dB) y codifica en MP3 mono 64 kbps
 async function toMp3(blob, onProgress) {
   await loadLame();
   const ab = await blob.arrayBuffer();
   const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const ctx = new Ctx(1, 1, 22050);
+  const ctx = new Ctx(1, 1, 44100);
   const buf = await new Promise((res, rej) => { const pr = ctx.decodeAudioData(ab, res, rej); if (pr && pr.then) pr.then(res, rej); });
-  if (buf.duration > 20 * 60) throw new Error('Demasiado larga para convertir en el móvil');
+  if (buf.duration > 12 * 60) throw new Error('Demasiado larga para convertir en el móvil');
   const n = buf.length, ch = buf.numberOfChannels, mono = new Float32Array(n);
   for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ch; }
   let peak = 0; for (let i = 0; i < n; i++) { const v = Math.abs(mono[i]); if (v > peak) peak = v; }
   const gain = peak > 0 ? Math.min(0.89 / peak, 8) : 1;
-  const enc = new lamejs.Mp3Encoder(1, buf.sampleRate, 64), out = [], BLOCK = 1152, pcm = new Int16Array(BLOCK);
+  const enc = new lamejs.Mp3Encoder(1, buf.sampleRate, 128), out = [], BLOCK = 1152, pcm = new Int16Array(BLOCK);
   for (let i = 0; i < n; i += BLOCK) {
     const len = Math.min(BLOCK, n - i);
     for (let j = 0; j < len; j++) { const v = Math.max(-1, Math.min(1, mono[i + j] * gain)); pcm[j] = v < 0 ? v * 0x8000 : v * 0x7FFF; }
@@ -986,7 +987,7 @@ const REC_ACT = {
     try { R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
     catch (e) { toast('Sin acceso al micrófono. Revisa los permisos del navegador.'); return; }
     R.mime = pickMime();
-    try { R.mr = new MediaRecorder(R.stream, R.mime ? { mimeType: R.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); }
+    try { R.mr = new MediaRecorder(R.stream, R.mime ? { mimeType: R.mime, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 }); }
     catch (e) { R.mr = new MediaRecorder(R.stream); }
     R.chunks = [];
     R.mr.ondataavailable = e => { if (e.data && e.data.size) R.chunks.push(e.data); };
@@ -1016,7 +1017,8 @@ const REC_ACT = {
   recTag(el) { const v = el.dataset.v; const i = R.tags.indexOf(v); if (i >= 0) R.tags.splice(i, 1); else R.tags.push(v); el.setAttribute('aria-pressed', i < 0); },
   async recSave() {
     const btn = $('[data-a="recSave"]'); if (btn) { btn.disabled = true; btn.textContent = 'Preparando audio…'; }
-    try { const c = await toMp3(R.blob, f => { if (btn) btn.textContent = `Preparando audio… ${Math.round(f * 100)} %`; }); R.blob = c.blob; }
+    // Solo se convierte lo que el iPhone no reproduce bien (WebM/Ogg). AAC (m4a) y MP3 se guardan tal cual, sin perder calidad.
+    if (needsMp3(R.blob.type)) try { const c = await toMp3(R.blob, f => { if (btn) btn.textContent = `Preparando audio… ${Math.round(f * 100)} %`; }); R.blob = c.blob; }
     catch (e) { console.warn('Sin conversión a MP3', e); }
     const id = uuid(), mime = R.blob.type || 'audio/webm', path = `audio/${id}.${extOf(mime)}`;
     const song_id = R.ctx.song_id || null;
@@ -1062,7 +1064,7 @@ ACT.qplay = async el => {
 };
 
 /* ---------- convertir grabaciones antiguas a MP3 ---------- */
-const needConv = () => all('recording').filter(r => !isMp3(r.data.mime) && r.data.path);
+const needConv = () => all('recording').filter(r => needsMp3(r.data.mime) && r.data.path);
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 ACT.convertAll = async () => {
   const list = needConv();
