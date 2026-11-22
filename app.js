@@ -1043,11 +1043,48 @@ const REC_ACT = {
 };
 window.addEventListener('beforeunload', e => { if (R.state === 'rec' || R.state === 'done') { e.preventDefault(); e.returnValue = ''; } });
 
+/* ---------- reproductor para iPhone ----------
+   En el iPhone la reproducción normal se corta a saltos dentro de la app. Aquí se carga la
+   grabación entera en memoria y se reproduce con Web Audio, que en iPhone va fluido.
+   Imita lo que la app usa de un <audio>: play, pause, currentTime, duration, playbackRate y eventos. */
+class BufAudio {
+  constructor() { this.paused = true; this._off = 0; this._rate = 1; this._src = null; this._ev = {}; this.duration = NaN; this.preload = 'auto'; }
+  static ctx() { if (!BufAudio._c) BufAudio._c = new (window.AudioContext || window.webkitAudioContext)(); return BufAudio._c; }
+  addEventListener(t, f) { (this._ev[t] = this._ev[t] || []).push(f); }
+  _emit(t) { (this._ev[t] || []).forEach(f => { try { f(); } catch (e) {} }); }
+  async load(blob) {
+    const ctx = BufAudio.ctx(); const ab = await blob.arrayBuffer();
+    this._buf = await new Promise((res, rej) => { const pr = ctx.decodeAudioData(ab, res, rej); if (pr && pr.then) pr.then(res, rej); });
+    this.duration = this._buf.duration; this._emit('loadedmetadata'); return this;
+  }
+  get currentTime() { if (this.paused || !this._src) return this._off; const c = BufAudio.ctx(); return Math.min(this.duration, this._off + (c.currentTime - this._t0) * this._rate); }
+  set currentTime(v) { const play = !this.paused; this._stop(); this._off = Math.max(0, Math.min(this.duration || 0, v)); if (play) this._start(); this._emit('timeupdate'); }
+  get playbackRate() { return this._rate; }
+  set playbackRate(v) { const pos = this.currentTime, play = !this.paused; this._stop(); this._off = pos; this._rate = v; if (play) this._start(); }
+  _start() {
+    const c = BufAudio.ctx(); const s = c.createBufferSource(); s.buffer = this._buf; s.playbackRate.value = this._rate; s.connect(c.destination);
+    s.onended = () => { if (this._src === s) { this._src = null; this.paused = true; this._off = 0; clearInterval(this._tick); this._emit('ended'); } };
+    this._t0 = c.currentTime; s.start(0, Math.min(this._off, Math.max(0, this.duration - 0.01))); this._src = s; this.paused = false;
+    clearInterval(this._tick); this._tick = setInterval(() => this._emit('timeupdate'), 100);
+  }
+  _stop() { if (this._src) { const s = this._src; this._off = this.currentTime; this._src = null; try { s.onended = null; s.stop(); } catch (e) {} } clearInterval(this._tick); }
+  async play() { audioMode('playback'); await BufAudio.ctx().resume(); if (!this.paused) return; this._start(); this._emit('play'); }
+  pause() { if (this.paused) return; this._stop(); this.paused = true; this._emit('pause'); }
+}
+// Devuelve el reproductor adecuado: Web Audio en iPhone (si la grabación no es muy larga), <audio> en el resto
+async function makeAudio(r, url) {
+  if (isIOS() && (window.AudioContext || window.webkitAudioContext) && !(r.data.duration > 15 * 60)) {
+    try { const b = await getBlob(r.data.blob || r.id, r.data.path); if (b) return await new BufAudio().load(b); } catch (e) { console.warn('Web Audio no disponible', e); }
+  }
+  return new Audio(url);
+}
+
 /* ---------- reproducción rápida desde las listas ---------- */
 const QP = { id: null, audio: null };
 function qpIcons() { $$('[data-a="qplay"]').forEach(b => { b.textContent = QP.id === b.dataset.id && QP.audio && !QP.audio.paused ? '❚❚' : '▶'; }); }
 function qpStop() { if (QP.audio) { QP.audio.pause(); QP.audio = null; } QP.id = null; qpIcons(); }
 ACT.qplay = async el => {
+  if (isIOS()) { try { BufAudio.ctx().resume(); } catch (e) {} }   // el iPhone exige activar el audio en el mismo toque
   const id = el.dataset.id;
   if (QP.id === id && QP.audio) { if (QP.audio.paused) QP.audio.play().catch(() => {}); else QP.audio.pause(); setTimeout(qpIcons, 30); return; }
   qpStop(); const r = get(id); if (!r) return;
@@ -1057,7 +1094,10 @@ ACT.qplay = async el => {
   if (QP.id !== id) return;
   if (!url) { QP.id = null; qpIcons(); return toast(REMOTE && !navigator.onLine ? 'Sin conexión: este audio aún no está en el móvil' : 'No se ha podido cargar el audio'); }
   audioMode('playback');
-  QP.audio = new Audio(url);
+  if (isIOS()) BufAudio.ctx().resume().catch(() => {});
+  const au = await makeAudio(r, url);
+  if (QP.id !== id) return;
+  QP.audio = au;
   QP.audio.addEventListener('ended', () => { QP.id = null; QP.audio = null; qpIcons(); });
   QP.audio.addEventListener('pause', qpIcons); QP.audio.addEventListener('play', qpIcons);
   QP.audio.play().catch(() => { toast('Este móvil no puede reproducir el formato de esta grabación'); qpStop(); });
@@ -1177,7 +1217,8 @@ async function openPlayer(id) {
   try { url = await getUrl(r.data.blob || r.id, r.data.path); } catch (e) { console.warn(e); }
   if (!sheets.length || P.id !== id) return;
   audioMode('playback');
-  P.audio = url ? new Audio(url) : null;
+  P.audio = url ? await makeAudio(r, url) : null;
+  if (!sheets.length || P.id !== id) return;
   if (P.audio) { P.audio.preload = 'auto'; P.audio.addEventListener('timeupdate', loopCheck); P.audio.addEventListener('ended', () => updPlay()); P.audio.addEventListener('loadedmetadata', () => updPlay()); }
   $('#plWrap', sh).innerHTML = `${url ? `<div class="seek"><input type="range" id="plSeek" min="0" max="1000" value="0" aria-label="Posición"><div class="marks" id="plMarks"></div></div>
     <div class="row between mono small muted"><span id="plCur">0:00</span><span id="plDur">${mmss(r.data.duration)}</span></div>
