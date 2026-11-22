@@ -1,4 +1,8 @@
 'use strict';
+/* Fecha y hora de esta versión de la app */
+const BUILD = '2026-11-22 11:32';
+const buildText = () => { const [d, t] = BUILD.split(' '); const [y, m, dd] = d.split('-'); return `Versión del ${dd}/${m}/${y} · ${t}`; };
+(function () { const sp = document.getElementById('splash'); if (sp) { const v = document.createElement('div'); v.className = 'buildtag'; v.textContent = buildText(); sp.appendChild(v); } })();
 /* =====================================================================
    San Peregrino Squirt · interfaz
    ===================================================================== */
@@ -601,6 +605,7 @@ VIEWS.band = () => {
   h += `<div class="sec"><div class="label">Sincronización</div><div class="card stack">${REMOTE ? `<div class="row between"><span id="pendinfo">${pendText()}</span>${syncBadge()}</div><button class="btn sm" data-a="syncNow" style="align-self:flex-start">Sincronizar ahora</button>` : `<p class="small muted">Modo prueba: no hay nube configurada. Los datos solo están en este móvil.</p>`}</div></div>`;
   if (REMOTE) h += `<div class="sec"><div class="label">Mi cuenta</div><div class="card stack"><span class="small muted">Usuario: <b style="color:var(--ink)">${esc(emailToUser(S.me.email))}</b> · ${isAdmin() ? 'Administrador' : 'Miembro'}</span>
     <div class="row"><button class="btn sm" data-a="changePass">Cambiar contraseña</button><button class="btn danger sm" data-a="logout">Cerrar sesión</button></div></div></div>`;
+  h += `<p class="buildinfo">${buildText()}</p>`;
   return h;
 };
 VIEWS.member = v => {
