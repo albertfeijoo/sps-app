@@ -1,6 +1,6 @@
 'use strict';
 /* Fecha y hora de esta versión de la app */
-const BUILD = '2026-11-22 11:32';
+const BUILD = '2026-11-29 12:30';
 const buildText = () => { const [d, t] = BUILD.split(' '); const [y, m, dd] = d.split('-'); return `Versión del ${dd}/${m}/${y} · ${t}`; };
 (function () { const sp = document.getElementById('splash'); if (sp) { const v = document.createElement('div'); v.className = 'buildtag'; v.textContent = buildText(); sp.appendChild(v); } })();
 /* =====================================================================
@@ -125,6 +125,7 @@ function goBack() {
 }
 window.addEventListener('popstate', e => {
   if (!stageEl.hidden) { closeStage(); history.pushState(V, ''); return; }
+  if (MX.el && !MX.el.hidden) { mxClose(); history.pushState(V, ''); return; }
   if (sheets.length) { closeSheet(); history.pushState(V, ''); return; }
   flushFields(); Metro.stop();
   V = e.state || { name: 'home', depth: 0 }; lastKey = null; render();
@@ -492,8 +493,9 @@ VIEWS.rehearsal = v => {
     h += `<div class="card hl stack"><div class="row between"><span class="label" style="color:var(--accent)">Ensayo en curso</span><button class="btn sm" data-a="closeReh" data-id="${id}">Terminar ensayo</button></div>
       <div class="label">Tema actual</div>
       <div class="chips">${songs.map(s => `<button class="chip" data-a="curSong" data-id="${s.id}" aria-pressed="${s.id === d.current_song}">${esc(s.data.title)}</button>`).join('')}</div>
-      ${cur ? `<div class="curbox"><div class="curt">${esc(cur.data.title)}</div>${tempoBadge(cur, true)}</div>` : ''}
       <select data-ch="rehAddCur" aria-label="Añadir tema"><option value="">+ Añadir tema y ponerlo como actual…</option>${songsSorted().filter(s => !(d.songs || []).includes(s.id)).map(s => `<option value="${s.id}">${esc(s.data.title)}</option>`).join('')}</select>
+      ${cur ? `<div class="curbox"><div class="curt">${esc(cur.data.title)}</div>${tempoBadge(cur, true)}</div>` : ''}
+      ${cur ? `<label class="field"><span>Comentarios de hoy sobre «${esc(cur.data.title)}»</span><textarea data-f="${id}|song_notes.${cur.id}" placeholder="Cómo ha ido, qué hay que repasar…" style="min-height:80px">${esc((d.song_notes || {})[cur.id])}</textarea></label>` : ''}
       ${cur ? prevNotes(r, cur.id) : ''}
       <button class="btn recb block" data-a="recReh">● Grabar${cur ? ' «' + esc(cur.data.title) + '»' : ''}</button></div>`;
   } else if (d.date === isoDay()) {
@@ -527,7 +529,8 @@ VIEWS.rehearsal = v => {
 /* -- Directo: conciertos y setlists -- */
 VIEWS.live = v => {
   const sub = v.sub || 'gigs';
-  let h = topBar('Directo', false) + `<div class="seg" style="margin-bottom:12px"><button data-a="liveSub" data-v="gigs" aria-current="${sub === 'gigs'}">Conciertos</button><button data-a="liveSub" data-v="setlists" aria-current="${sub === 'setlists'}">Setlists</button></div>`;
+  let h = topBar('Directo', false) + `<div class="seg" style="margin-bottom:12px"><button data-a="liveSub" data-v="gigs" aria-current="${sub === 'gigs'}">Conciertos</button><button data-a="liveSub" data-v="setlists" aria-current="${sub === 'setlists'}">Setlists</button><button data-a="liveSub" data-v="metro" aria-current="${sub === 'metro'}">Metrónomo</button></div>`;
+  if (sub === 'metro') return h + metroPanel();
   if (sub === 'gigs') {
     const today = isoDay();
     const gigs = all('gig');
@@ -550,7 +553,7 @@ VIEWS.setlist = v => {
   const id = s.id, ent = s.data.entries || [];
   let n = 0;
   let h = topBar(s.data.name || 'Setlist') + `<div class="stack"><label class="field"><span>Nombre</span><input data-f="${id}|name" value="${esc(s.data.name)}"></label>
-    <div class="row between"><span class="muted small">${ent.filter(e => e.k === 's').length} temas · duración total ${mmss(setlistDur(s))}</span><button class="btn pri sm" data-a="stage" data-id="${id}" ${ent.length ? '' : 'disabled'}>Modo escenario</button></div>`;
+    <div class="row between"><span class="muted small">${ent.filter(e => e.k === 's').length} temas · duración total ${mmss(setlistDur(s))}</span><span class="row" style="gap:6px"><button class="btn sm" data-a="mxGo" data-id="${id}" ${ent.length ? '' : 'disabled'}>Metrónomo</button><button class="btn pri sm" data-a="stage" data-id="${id}" ${ent.length ? '' : 'disabled'}>Modo escenario</button></span></div>`;
   h += ent.length ? `<div class="list sl" id="sl">${ent.map((e, i) => {
     if (e.k === 'x') return `<div class="li sep" data-idx="${i}"><button class="handle" aria-label="Arrastrar">⠿</button><span class="grow muted">— ${esc(e.text)} —</span><button class="x" data-a="slDel" data-v="${i}" aria-label="Quitar">×</button></div>`;
     const sg = get(e.id); n++;
@@ -571,7 +574,7 @@ VIEWS.gig = v => {
     <label class="field"><span>Actuación</span><input type="time" data-f="${id}|time_show" value="${esc(d.time_show)}"></label><label class="field"><span>Contacto</span><input data-f="${id}|contact" value="${esc(d.contact)}" placeholder="Nombre y teléfono"></label></div>
     <label class="field"><span>Caché o condiciones</span><input data-f="${id}|fee" value="${esc(d.fee)}"></label>
     <label class="field"><span>Setlist</span><select data-f="${id}|setlist_id" data-r><option value="">— Sin setlist —</option>${all('setlist').map(s => `<option value="${s.id}" ${s.id === d.setlist_id ? 'selected' : ''}>${esc(s.data.name)}</option>`).join('')}</select></label>
-    ${sl ? `<div class="row"><button class="btn pri" data-a="stage" data-id="${sl.id}">Modo escenario</button><button class="btn" data-a="open" data-v="setlist" data-id="${sl.id}">Ver setlist</button></div>` : ''}</div>`;
+    ${sl ? `<div class="row"><button class="btn pri" data-a="stage" data-id="${sl.id}">Modo escenario</button><button class="btn" data-a="mxGo" data-id="${sl.id}">Metrónomo</button><button class="btn" data-a="open" data-v="setlist" data-id="${sl.id}">Ver setlist</button></div>` : ''}</div>`;
   h += `<div class="sec"><div class="label">Quién toca</div><div class="chips">${members().map(m => `<button class="chip" data-a="toggleIn" data-id="${id}" data-k="attendees" data-v="${m.id}" aria-pressed="${(d.attendees || []).includes(m.id)}">${avatar(m)}${esc(mName(m))}</button>`).join('')}</div></div>`;
   const gear = [...gearAll(), ...(d.extra_gear || [])]; const chk = d.check || {};
   const done = gear.filter(x => chk[x]).length;
@@ -716,21 +719,106 @@ function bindDrag() {
 }
 
 /* ---------- metrónomo ---------- */
+// Ajustes del metrónomo: se guardan en cada móvil (cada uno el suyo)
+const MX_DEF = { out: 'both', snd: 'clasico', col: 'turq', acc: true, vol: 0.8, len: 'corto', vib: false, keep: false, sl: '', free: 120, freeSig: 4 };
+const MS = (() => { try { return Object.assign({}, MX_DEF, JSON.parse(localStorage.getItem('sps.metro') || '{}')); } catch (e) { return Object.assign({}, MX_DEF); } })();
+const mxSave = () => { try { localStorage.setItem('sps.metro', JSON.stringify(MS)); } catch (e) {} };
+
+const MX_SOUNDS = {
+  clasico: 'Clásico', madera: 'Bloque de madera', clave: 'Clave', cencerro: 'Cencerro',
+  hihat: 'Charles', bombo: 'Bombo', digital: 'Digital', bip: 'Bip suave'
+};
+const MX_COLORS = {
+  turq: ['Turquesa', '#2FE3CB'], blanco: ['Blanco', '#FFFFFF'], rojo: ['Rojo', '#FF3B3B'], ambar: ['Ámbar', '#FFB000'],
+  verde: ['Verde', '#3BFF6A'], azul: ['Azul', '#3B8BFF'], violeta: ['Violeta', '#B04BFF'], rosa: ['Rosa', '#FF4FB8']
+};
+// Colores cambiantes
+const MX_DYN = {
+  arcoiris: ['Arcoíris', 'Cambia de color en cada golpe'],
+  tiempos: ['Por tiempo', 'Cada tiempo del compás tiene su color (1 rojo, 2 ámbar, 3 verde, 4 azul…)'],
+  compas: ['Por compás', 'Cambia de color en cada compás'],
+  aleatorio: ['Aleatorio', 'Un color al azar en cada golpe'],
+  acento: ['Acento rojo', 'El 1 en rojo y el resto en blanco']
+};
+const MX_PAL = ['#FF3B3B', '#FFB000', '#3BFF6A', '#3B8BFF', '#B04BFF', '#FF4FB8', '#2FE3CB', '#FFFFFF'];
+function mxColor(n, beats) {
+  const b = n % beats, bar = Math.floor(n / beats);
+  switch (MS.col) {
+    case 'arcoiris': return `hsl(${(n * 37) % 360},100%,58%)`;
+    case 'tiempos': return MX_PAL[b % MX_PAL.length];
+    case 'compas': return MX_PAL[bar % 6];
+    case 'aleatorio': return MX_PAL[Math.floor(Math.random() * 7)];
+    case 'acento': return b === 0 ? '#FF3B3B' : '#FFFFFF';
+    default: return (MX_COLORS[MS.col] || MX_COLORS.turq)[1];
+  }
+}
+
+let mxNoise = null;
+function mxSound(ctx, t, acc, kind = MS.snd, vol = MS.vol) {
+  const out = ctx.createGain(); out.gain.value = Math.max(0.0001, vol); out.connect(ctx.destination);
+  const env = (g, peak, dec) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + dec); };
+  const osc = (type, f, peak, dec, f2) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dec);
+    env(g, peak, dec); o.connect(g).connect(out); o.start(t); o.stop(t + dec + 0.02); return o;
+  };
+  const noise = (type, f, peak, dec) => {
+    if (!mxNoise || mxNoise.sampleRate !== ctx.sampleRate) { mxNoise = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate); const d = mxNoise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    const s = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = mxNoise; fl.type = type; fl.frequency.value = f;
+    env(g, peak, dec); s.connect(fl).connect(g).connect(out); s.start(t); s.stop(t + dec + 0.02);
+  };
+  switch (kind) {
+    case 'madera': osc('triangle', acc ? 1250 : 900, acc ? 1 : 0.7, 0.045, acc ? 1100 : 800); noise('bandpass', acc ? 2200 : 1700, 0.25, 0.015); break;
+    case 'clave': osc('sine', acc ? 3000 : 2500, acc ? 0.9 : 0.6, 0.03); break;
+    case 'cencerro': osc('square', 540, acc ? 0.35 : 0.22, 0.18); osc('square', 800, acc ? 0.35 : 0.22, 0.18); break;
+    case 'hihat': noise('highpass', 7000, acc ? 0.9 : 0.55, acc ? 0.09 : 0.04); break;
+    case 'bombo': osc('sine', acc ? 160 : 130, acc ? 1 : 0.75, 0.16, 45); if (acc) noise('lowpass', 900, 0.2, 0.02); break;
+    case 'digital': osc('square', acc ? 1320 : 880, acc ? 0.35 : 0.22, 0.035); break;
+    case 'bip': osc('sine', acc ? 880 : 660, acc ? 0.6 : 0.4, 0.09); break;
+    default: osc('sine', acc ? 1600 : 1000, acc ? 0.9 : 0.45, 0.05);
+  }
+}
+
+// Capa de destello a pantalla completa (sirve para cualquier metrónomo de la app)
+let mxFlashEl = null;
+function mxFlash(color, strong) {
+  if (!mxFlashEl) { mxFlashEl = document.createElement('div'); mxFlashEl.className = 'mxflash'; document.body.appendChild(mxFlashEl); }
+  const inner = MX.el && !MX.el.hidden && MX.el.querySelector('.mx-fl');
+  const fl = inner || mxFlashEl;
+  fl.style.background = color;
+  const peak = strong ? 1 : 0.62, dur = MS.len === 'largo' ? 260 : 110;
+  try { fl.animate([{ opacity: peak }, { opacity: peak, offset: 0.25 }, { opacity: 0 }], { duration: dur, easing: 'ease-out' }); }
+  catch (e) { fl.style.opacity = peak; setTimeout(() => { fl.style.opacity = 0; }, dur); }
+}
+
 const Metro = {
-  ctx: null, on: false, timer: null, next: 0, beat: 0, bpm: 120, beats: 4,
+  ctx: null, on: false, timer: null, raf: 0, next: 0, beat: 0, bpm: 120, beats: 4, q: [], onBeat: null,
+  ensure() { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); return this.ctx; },
   start(bpm, beats) {
-    this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume();
-    this.bpm = Math.min(300, Math.max(30, bpm || 120)); this.beats = beats || 4; this.beat = 0; this.on = true;
-    this.next = this.ctx.currentTime + 0.06; clearInterval(this.timer); this.timer = setInterval(() => this.tick(), 25);
+    this.ensure(); try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    this.bpm = Math.min(300, Math.max(30, bpm || 120)); this.beats = beats || 4; this.beat = 0; this.on = true; this.q = [];
+    this.next = this.ctx.currentTime + 0.08; clearInterval(this.timer); this.timer = setInterval(() => this.tick(), 25);
+    cancelAnimationFrame(this.raf); const loop = () => { this.draw(); if (this.on) this.raf = requestAnimationFrame(loop); }; this.raf = requestAnimationFrame(loop);
   },
-  tick() { while (this.next < this.ctx.currentTime + 0.12) { this.click(this.next, this.beat % this.beats === 0); this.next += 60 / this.bpm; this.beat++; } },
-  click(t, acc) {
-    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.frequency.value = acc ? 1600 : 1000;
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(acc ? 0.9 : 0.45, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    o.connect(g).connect(this.ctx.destination); o.start(t); o.stop(t + 0.06);
+  tick() {
+    while (this.next < this.ctx.currentTime + 0.12) {
+      const acc = MS.acc && this.beat % this.beats === 0;
+      if (MS.out !== 'flash') mxSound(this.ctx, this.next, acc);
+      this.q.push({ t: this.next, n: this.beat });
+      this.next += 60 / this.bpm; this.beat++;
+    }
   },
-  stop() { clearInterval(this.timer); this.on = false; }
+  draw() {
+    const lat = (this.ctx.outputLatency || this.ctx.baseLatency || 0);
+    while (this.q.length && this.q[0].t <= this.ctx.currentTime - lat + 0.008) {
+      const { n } = this.q.shift(); const first = n % this.beats === 0;
+      if (MS.out !== 'tick') mxFlash(mxColor(n, this.beats), !MS.acc || first);
+      if (MS.vib && navigator.vibrate) try { navigator.vibrate(first && MS.acc ? 45 : 22); } catch (e) {}
+      if (this.onBeat) this.onBeat(n % this.beats, n);
+    }
+  },
+  setBpm(b) { this.bpm = Math.min(300, Math.max(30, b)); },
+  stop() { clearInterval(this.timer); cancelAnimationFrame(this.raf); this.on = false; this.q = []; if (this.onBeat) this.onBeat(-1); }
 };
 let taps = [];
 
@@ -889,6 +977,140 @@ const CHANGE = {
   },
   slAdd: el => { if (!el.value) return; const s = get(V.id); setField(s.id, ['entries'], (s.data.entries || []).concat([{ k: 's', id: el.value }]), { render: true }); }
 };
+
+/* -- metrónomo de directo: setlist con los tempos en orden -- */
+const MX = { i: 0, el: null, lock: null, x0: null, saveT: {} };
+const mxSetlist = () => (MS.sl && get(MS.sl)) || null;
+const mxSongs = () => { const sl = mxSetlist(); return sl ? (sl.data.entries || []).filter(e => e.k === 's' && get(e.id)).map(e => get(e.id)) : []; };
+const mxSig = s => parseInt(s && s.data.sig) || 4;
+function mxBpmOf(s) { return s ? (Number(s.data.bpm) || 0) : MS.free; }
+function mxChangeBpm(s, d) {
+  if (!s) { MS.free = Math.min(300, Math.max(30, Math.round(MS.free + d))); mxSave(); if (Metro.on) Metro.setBpm(MS.free); return MS.free; }
+  const nb = Math.min(300, Math.max(30, Math.round((Number(s.data.bpm) || 120) + d)));
+  s.data.bpm = nb; // se ve al momento; se guarda en la ficha del tema un poco después
+  clearTimeout(MX.saveT[s.id]); MX.saveT[s.id] = setTimeout(() => setField(s.id, ['bpm'], nb), 700);
+  if (Metro.on && MX.el && !MX.el.hidden && mxSongs()[MX.i] === s) Metro.setBpm(nb);
+  return nb;
+}
+
+function metroPanel() {
+  const sls = all('setlist').sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+  const sl = mxSetlist(), songs = mxSongs();
+  if (MX.i >= songs.length) MX.i = 0;
+  let h = `<div class="stack">
+    <label class="field"><span>Setlist</span><select data-ch="mxSl"><option value="">Libre (sin setlist)</option>${sls.map(s => `<option value="${s.id}" ${sl && s.id === sl.id ? 'selected' : ''}>${esc(s.data.name || 'Setlist')}</option>`).join('')}</select></label>`;
+  if (sl) {
+    h += songs.length ? `<div class="list mxlist">${(sl.data.entries || []).map(e => {
+      if (e.k === 'x') return `<div class="li sep"><span class="grow muted small">— ${esc(e.text)} —</span></div>`;
+      const s = get(e.id); if (!s) return '';
+      const k = songs.indexOf(s), bpm = Number(s.data.bpm);
+      return `<div class="li mxrow ${k === MX.i ? 'on' : ''}"><button class="grow mxpick" data-a="mxPick" data-v="${k}"><span class="mono muted">${k + 1}</span> <span class="t">${esc(s.data.title)}</span>${s.data.sig && s.data.sig !== '4/4' ? ` <span class="s">${esc(s.data.sig)}</span>` : ''}</button>
+        <span class="mxbpm"><button data-a="mxBpm" data-id="${s.id}" data-v="-1" aria-label="Más lento">−</button><b class="mono ${bpm ? '' : 'muted'}">${bpm || '—'}</b><button data-a="mxBpm" data-id="${s.id}" data-v="1" aria-label="Más rápido">+</button></span></div>`;
+    }).join('')}</div>
+    <p class="small muted">El orden es el del setlist (se cambia en Setlists). Toca un tema para empezar por él. Los tempos que cambies aquí se guardan en la ficha de cada tema.</p>`
+      : `<div class="card empty">Este setlist no tiene temas todavía.</div>`;
+  } else {
+    h += `<div class="card mxfree"><div class="mxbpm big"><button data-a="mxBpm" data-v="-5">−5</button><button data-a="mxBpm" data-v="-1">−</button><b class="mono">${MS.free}</b><button data-a="mxBpm" data-v="1">+</button><button data-a="mxBpm" data-v="5">+5</button></div>
+      <div class="row" style="justify-content:center"><span class="small muted">BPM</span><select data-ch="mxSet" data-k="freeSig" style="width:auto">${[2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${n === MS.freeSig ? 'selected' : ''}>${n} tiempos</option>`).join('')}</select><button class="btn sm" data-a="mxTap">Tap tempo</button></div></div>`;
+  }
+  h += `<button class="btn pri block mxgo" data-a="mxOpen" ${sl && !songs.length ? 'disabled' : ''}>▶ Abrir metrónomo${sl && songs[MX.i] ? ' · ' + esc(songs[MX.i].data.title) : ''}</button>`;
+  const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-a="mxSet" data-k="${k}" data-v="${v}" aria-current="${MS[k] === v}">${l}</button>`).join('')}</div>`;
+  h += `<div class="card stack"><div class="label">Ajustes del metrónomo (en este móvil)</div>
+    <div class="field"><span>Aviso</span>${seg('out', [['tick', 'Tic'], ['flash', 'Luz'], ['both', 'Tic + luz']])}</div>
+    <div class="field"><span>Sonido del tic</span><div class="chips">${Object.entries(MX_SOUNDS).map(([k, l]) => `<button class="chip" data-a="mxSet" data-k="snd" data-v="${k}" aria-pressed="${MS.snd === k}">${l}</button>`).join('')}</div></div>
+    <label class="field"><span>Volumen del tic</span><input type="range" min="0.1" max="1" step="0.05" value="${MS.vol}" data-ch="mxSet" data-k="vol"></label>
+    <div class="field"><span>Color del destello</span><div class="swatches">${Object.entries(MX_COLORS).map(([k, [l, c]]) => `<button class="sw ${MS.col === k ? 'on' : ''}" data-a="mxSet" data-k="col" data-v="${k}" style="--c:${c}" aria-label="${l}" title="${l}"></button>`).join('')}</div>
+      <div class="chips" style="margin-top:8px">${Object.entries(MX_DYN).map(([k, [l, t]]) => `<button class="chip dyn dyn-${k}" data-a="mxSet" data-k="col" data-v="${k}" aria-pressed="${MS.col === k}" title="${esc(t)}"><i></i>${l}</button>`).join('')}</div>
+      ${MX_DYN[MS.col] ? `<span class="small muted">${esc(MX_DYN[MS.col][1])}</span>` : ''}</div>
+    <div class="field"><span>Duración del destello</span>${seg('len', [['corto', 'Corto'], ['largo', 'Largo']])}</div>
+    <label class="tgl"><input type="checkbox" data-ch="mxSet" data-k="acc" ${MS.acc ? 'checked' : ''}> Marcar el primer tiempo del compás</label>
+    <label class="tgl"><input type="checkbox" data-ch="mxSet" data-k="keep" ${MS.keep ? 'checked' : ''}> Seguir sonando al pasar de tema</label>
+    ${'vibrate' in navigator ? `<label class="tgl"><input type="checkbox" data-ch="mxSet" data-k="vib" ${MS.vib ? 'checked' : ''}> Vibrar también (Android)</label>` : ''}
+    <button class="btn" data-a="mxTest">${Metro.on && (!MX.el || MX.el.hidden) ? '■ Parar prueba' : '▶ Probar 4 tiempos'}</button></div></div>`;
+  return h;
+}
+
+function mxOpen() {
+  if (!MX.el) {
+    MX.el = document.createElement('div'); MX.el.className = 'stage mstage'; MX.el.hidden = true; document.body.appendChild(MX.el);
+    MX.el.addEventListener('pointerdown', e => { if (!e.target.closest('button')) MX.x0 = e.clientX; });
+    MX.el.addEventListener('pointerup', e => { if (MX.x0 == null) return; const dx = e.clientX - MX.x0; MX.x0 = null; if (Math.abs(dx) > 70) mxGoto(MX.i + (dx < 0 ? 1 : -1)); });
+  }
+  Metro.stop(); MX.el.hidden = false; mxDraw();
+  wake().then(l => { MX.lock = l; });
+  try { if (MX.el.requestFullscreen) MX.el.requestFullscreen().catch(() => {}); } catch (e) {}
+  Metro.ensure(); // desbloquea el audio con el toque
+}
+function mxClose() {
+  Metro.stop(); Metro.onBeat = null; if (!MX.el) return; MX.el.hidden = true;
+  if (MX.lock) MX.lock.release().catch(() => {}); MX.lock = null;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (V.name === 'live') render();
+}
+function mxCur() { const songs = mxSongs(); return mxSetlist() ? songs[MX.i] || null : null; }
+function mxDraw() {
+  const sl = mxSetlist(), songs = mxSongs(), s = mxCur();
+  const bpm = mxBpmOf(s), beats = s ? mxSig(s) : MS.freeSig, nx = sl ? songs[MX.i + 1] : null;
+  MX.el.innerHTML = `<div class="mx-fl"></div><div class="st-top"><span>${sl ? (MX.i + 1) + ' / ' + songs.length : 'LIBRE'}</span><span>${esc(sl ? sl.data.name || '' : 'Metrónomo')}</span><button class="btn sm" data-a="mxClose" style="background:#111;border-color:#333;color:#fff">Salir</button></div>
+    <div class="st-main mx-main">
+      ${s ? `<div class="mx-title">${esc(s.data.title)}</div>` : ''}
+      <div class="mx-bpmrow"><button data-a="mxBpmS" data-v="-1" aria-label="Más lento">−</button><div class="mx-bpm"><b class="mono" id="mxBpmV">${bpm || 120}</b><span>BPM${s && s.data.sig ? ' · ' + esc(s.data.sig) : ''}</span></div><button data-a="mxBpmS" data-v="1" aria-label="Más rápido">+</button></div>
+      <div class="mx-dots" id="mxDots">${Array.from({ length: beats }, (_, k) => `<i class="${k === 0 && MS.acc ? 'a' : ''}"></i>`).join('')}</div>
+      ${s && !bpm ? `<p class="small" style="color:#f99;text-align:center">Este tema no tiene tempo guardado: sonará a 120 o ajústalo con − / +</p>` : ''}
+      <button class="mx-play ${Metro.on ? 'on' : ''}" data-a="mxPlay">${Metro.on ? '■' : '▶'}</button>
+    </div>
+    ${sl ? `<div class="st-next">Siguiente: ${nx ? esc(nx.data.title) + (Number(nx.data.bpm) ? ' · ' + Number(nx.data.bpm) + ' BPM' : '') : 'Fin del setlist'}</div>
+    <div class="st-nav" style="margin-top:12px"><button data-a="mxPrev" ${MX.i ? '' : 'disabled'}>‹ ANTERIOR</button><button data-a="mxNext" ${nx ? '' : 'disabled'}>SIGUIENTE ›</button></div>` : ''}`;
+  Metro.onBeat = b => { const dots = MX.el && $$('#mxDots i', MX.el); if (!dots) return; dots.forEach((d, k) => d.classList.toggle('on', k === b)); };
+}
+function mxStart() {
+  const s = mxCur(); const bpm = mxBpmOf(s) || 120;
+  Metro.start(bpm, s ? mxSig(s) : MS.freeSig);
+}
+function mxGoto(i) {
+  const songs = mxSongs(); if (!mxSetlist() || i < 0 || i >= songs.length) return;
+  const was = Metro.on; Metro.stop(); MX.i = i; mxDraw();
+  if (was && MS.keep) { mxStart(); mxDraw(); }
+}
+const mxTaps = [];
+Object.assign(ACT, {
+  mxSet: el => {
+    const k = el.dataset.k; MS[k] = el.dataset.v; mxSave();
+    if (k === 'snd') { const c = Metro.ensure(); mxSound(c, c.currentTime + 0.03, true); }
+    if (k === 'col' && MS.out !== 'tick') [0, 1, 2, 3].forEach(n => setTimeout(() => mxFlash(mxColor(n, 4), n === 0 || !MS.acc), n * 260));
+    render();
+  },
+  mxPick: el => { MX.i = Number(el.dataset.v); render(); },
+  mxBpm: el => {
+    const s = el.dataset.id ? get(el.dataset.id) : null; mxChangeBpm(s, Number(el.dataset.v));
+    render();
+  },
+  mxBpmS: el => { const b = mxChangeBpm(mxCur(), Number(el.dataset.v)); const v = $('#mxBpmV', MX.el); if (v) v.textContent = b; },
+  mxTap: () => {
+    const t = performance.now(); if (mxTaps.length && t - mxTaps[mxTaps.length - 1] > 2000) mxTaps.length = 0; mxTaps.push(t); if (mxTaps.length > 6) mxTaps.shift();
+    if (mxTaps.length >= 3) { MS.free = Math.min(300, Math.max(30, Math.round(60000 / ((mxTaps[mxTaps.length - 1] - mxTaps[0]) / (mxTaps.length - 1))))); mxSave(); render(); }
+    else toast('Sigue tocando…');
+  },
+  mxTest: () => {
+    if (Metro.on) { Metro.stop(); } else { Metro.start(mxBpmOf(mxCur()) || 120, 4); const st = Metro; setTimeout(() => { if (st.on && (!MX.el || MX.el.hidden)) { Metro.stop(); render(); } }, 4 * 60000 / (mxBpmOf(mxCur()) || 120) + 100); }
+    render();
+  },
+  mxOpen: () => mxOpen(),
+  mxClose: () => mxClose(),
+  mxPlay: () => { if (Metro.on) Metro.stop(); else mxStart(); mxDraw(); },
+  mxPrev: () => mxGoto(MX.i - 1),
+  mxNext: () => mxGoto(MX.i + 1),
+  mxGo: el => { MS.sl = el.dataset.id; mxSave(); MX.i = 0; go({ name: 'live', sub: 'metro' }); }
+});
+Object.assign(CHANGE, {
+  mxSl: el => { MS.sl = el.value; mxSave(); MX.i = 0; el.blur(); lastKey = null; render(); },
+  mxSet: el => {
+    const k = el.dataset.k; MS[k] = el.type === 'checkbox' ? el.checked : (k === 'vol' || k === 'freeSig') ? Number(el.value) : el.value; mxSave();
+    if (k === 'vol') { const c = Metro.ensure(); mxSound(c, c.currentTime + 0.03, true); }
+    if (k !== 'vol') { render(); }
+  }
+});
+document.addEventListener('keydown', e => { if (!MX.el || MX.el.hidden) return; if (e.key === 'ArrowRight') mxGoto(MX.i + 1); if (e.key === 'ArrowLeft') mxGoto(MX.i - 1); if (e.key === ' ') { e.preventDefault(); ACT.mxPlay(); } if (e.key === 'Escape') mxClose(); });
 
 /* ---------- grabadora ---------- */
 const R = { state: 'idle', ctx: {}, mr: null, chunks: [], stream: null, t0: 0, dur: 0, markers: [], raf: 0, actx: null, lock: null, tick: null, blob: null, tags: [], mime: '' };
