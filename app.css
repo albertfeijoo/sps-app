@@ -262,3 +262,5 @@ details summary{font-weight:600}
 .mstage .mx-fl{position:absolute;inset:0;opacity:0;pointer-events:none;z-index:0}
 .mstage>*:not(.mx-fl){position:relative;z-index:1}
 .mstage .mx-title,.mstage .mx-bpm b,.mstage .mx-bpm span,.mstage .st-top,.mstage .st-next{text-shadow:0 0 6px #000,0 0 2px #000}
+.sphelp{position:absolute;left:16px;right:16px;bottom:calc(70px + env(safe-area-inset-bottom,0px));text-align:center;color:var(--muted)}
+.sphelp p{margin-bottom:10px}

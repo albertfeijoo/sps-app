@@ -1,6 +1,6 @@
 'use strict';
 /* Fecha y hora de esta versión de la app */
-const BUILD = '2026-11-29 12:30';
+const BUILD = '2026-12-10 15:10';
 const buildText = () => { const [d, t] = BUILD.split(' '); const [y, m, dd] = d.split('-'); return `Versión del ${dd}/${m}/${y} · ${t}`; };
 (function () { const sp = document.getElementById('splash'); if (sp) { const v = document.createElement('div'); v.className = 'buildtag'; v.textContent = buildText(); sp.appendChild(v); } })();
 /* =====================================================================
@@ -1162,7 +1162,10 @@ function drawRec() {
     $('#recTagF').addEventListener('submit', e => { e.preventDefault(); const v = $('#recTagIn').value.trim(); if (v && !R.tags.includes(v)) { R.tags.push(v); const b = document.createElement('button'); b.className = 'chip'; b.dataset.a = 'recTag'; b.dataset.v = v; b.setAttribute('aria-pressed', 'true'); b.textContent = v; $('#recTags').appendChild(b); } $('#recTagIn').value = ''; });
   }
 }
-const pickMime = () => ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+// iPhone graba en AAC (m4a). En Android y ordenador, Opus (WebM): las versiones nuevas de Chrome para Android
+// ya ofrecen AAC, pero con el codificador del móvil suena apagado, «como bajo el agua».
+const pickMime = () => (isIOS() ? ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']
+  : ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4']).find(m => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
 const extOf = m => (m.includes('mpeg') || m.includes('mp3') ? 'mp3' : m.includes('mp4') || m.includes('aac') ? 'm4a' : m.includes('ogg') ? 'ogg' : 'webm');
 // iPhone: tras usar el micro, Safari manda el sonido al altavoz del oído (muy bajo). Esto lo devuelve al altavoz normal.
 function audioMode(kind) { try { if (navigator.audioSession) navigator.audioSession.type = kind; } catch (e) {} }
@@ -1207,12 +1210,30 @@ function stopStream() {
   if (R.lock) { R.lock.release().catch(() => {}); R.lock = null; }
   audioMode('playback');
 }
+// Antes de abrir el micro se cierra cualquier otro sonido de la app (metrónomo, reproductores):
+// en Android, tener audio abierto a la vez puede poner el micro en «modo llamada» y suena como bajo el agua
+function releaseAudio() {
+  try { Metro.stop(); if (Metro.ctx) { Metro.ctx.close().catch(() => {}); Metro.ctx = null; } } catch (e) {}
+  try { qpStop(); } catch (e) {}
+  try { if (typeof P !== 'undefined' && P.audio && !P.audio.paused) P.audio.pause(); } catch (e) {}
+  try { if (BufAudio._c) { BufAudio._c.close().catch(() => {}); BufAudio._c = null; } } catch (e) {}
+}
 const REC_ACT = {
   async recStart() {
     if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Este navegador no permite grabar audio'); return; }
+    releaseAudio();
     audioMode('play-and-record');
-    try { R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-    catch (e) { toast('Sin acceso al micrófono. Revisa los permisos del navegador.'); return; }
+    // Micro «en crudo»: sin filtros de llamada (cancelación de eco, supresión de ruido, control de volumen)
+    const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: { ideal: 48000 }, channelCount: { ideal: 1 },
+      googEchoCancellation: false, googNoiseSuppression: false, googAutoGainControl: false, googHighpassFilter: false };
+    try { R.stream = await navigator.mediaDevices.getUserMedia({ audio: raw }); }
+    catch (e) {
+      try { R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+      catch (e2) { toast('Sin acceso al micrófono. Revisa los permisos del navegador.'); return; }
+    }
+    const tr = R.stream.getAudioTracks()[0];
+    try { const s = tr.getSettings(); if (s.echoCancellation || s.noiseSuppression || s.autoGainControl) await tr.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }); } catch (e) {}
+    try { const s = tr.getSettings(); R.tech = { sr: s.sampleRate || null, ch: s.channelCount || null, ec: !!s.echoCancellation, ns: !!s.noiseSuppression, agc: !!s.autoGainControl }; } catch (e) { R.tech = {}; }
     R.mime = pickMime();
     try { R.mr = new MediaRecorder(R.stream, R.mime ? { mimeType: R.mime, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 }); }
     catch (e) { R.mr = new MediaRecorder(R.stream); }
@@ -1228,7 +1249,7 @@ const REC_ACT = {
     R.lock = await wake();
     R.tick = setInterval(() => { const t = $('#recT'); if (t) t.textContent = mmss((Date.now() - R.t0) / 1000); }, 250);
     try {
-      R.actx = new (window.AudioContext || window.webkitAudioContext)();
+      R.actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
       const src = R.actx.createMediaStreamSource(R.stream); const an = R.actx.createAnalyser(); an.fftSize = 1024; src.connect(an);
       const buf = new Float32Array(an.fftSize);
       const loop = () => { an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length); const m = $('#recM'); if (m) m.style.width = Math.min(100, rms * 320) + '%'; R.raf = requestAnimationFrame(loop); };
@@ -1253,7 +1274,8 @@ const REC_ACT = {
       name: $('#recName').value.trim() || 'Grabación', song_id, rehearsal_id: R.ctx.rehearsal_id || null, gig_id: R.ctx.gig_id || null,
       tags: R.tags.slice(), part: $('#recPart').value || '', note: $('#recNote').value.trim(), markers: R.markers.slice(),
       duration: Math.round(R.dur * 10) / 10, mime, size: R.blob.size, path, blob: id, recorded_at: new Date(R.t0).toISOString(),
-      uploaded: !REMOTE, ref: false, by_member: S.me.member_id
+      uploaded: !REMOTE, ref: false, by_member: S.me.member_id,
+      tech: Object.assign({}, R.tech || {}, { rec: R.mr && R.mr.mimeType || R.mime || '', kbps: R.dur ? Math.round(R.blob.size * 8 / R.dur / 1000) : null, dev: isIOS() ? 'iPhone' : /Android/i.test(navigator.userAgent) ? 'Android' : 'Otro' })
     };
     await DB.put('blobs', R.blob, id).catch(() => {});
     blobCache.set(id, R.blob);
@@ -1477,6 +1499,7 @@ function drawPlayerMeta() {
   box.innerHTML = `<div class="stack">
     <label class="field"><span>Nombre</span><input data-f="${id}|name" value="${esc(d.name)}"></label>
     <p class="small muted">${fmtStamp(d.recorded_at)} · ${mmss(d.duration)} · grabada por ${esc(whoName(r.created_by))}${REMOTE && !d.uploaded ? ' · <span style="color:var(--warn)">pendiente de subir</span>' : ''}</p>
+    ${d.tech ? `<p class="small muted mono">Calidad: ${esc([d.tech.dev, extOf(d.mime || ''), d.tech.sr ? Math.round(d.tech.sr / 100) / 10 + ' kHz' : '', d.tech.kbps ? d.tech.kbps + ' kbps' : '', 'filtros micro: ' + ([d.tech.ec && 'eco', d.tech.ns && 'ruido', d.tech.agc && 'volumen'].filter(Boolean).join('+') || 'no')].filter(Boolean).join(' · '))}</p>` : ''}
     ${(d.markers || []).length ? `<div class="field"><span>Marcadores</span><div class="chips">${d.markers.map(m => `<button class="chip" data-a="plGo" data-v="${m.t}">${mmss(m.t)} ${esc(m.label)}</button>`).join('')}</div></div>` : ''}
     <div class="field"><span>Etiquetas</span><div class="chips">${tags.map(t => `<button class="chip" data-a="plTag" data-v="${esc(t)}" aria-pressed="${(d.tags || []).includes(t)}">${esc(t)}</button>`).join('')}</div></div>
     <label class="field"><span>Tema</span><select data-f="${id}|song_id" id="plSong"><option value="">Sin asignar</option>${songsSorted().map(s => `<option value="${s.id}" ${s.id === d.song_id ? 'selected' : ''}>${esc(s.data.title)}</option>`).join('')}</select></label>
@@ -1735,6 +1758,8 @@ function renderAuth(mode, st) {
     else $('#codeF').onsubmit = e => { e.preventDefault(); code = $('#jCode').value.trim(); showWho(); };
   } else if (mode === 'offline') {
     authShell(`<h1>Sin conexión</h1><p class="muted">La primera vez hace falta conexión para entrar. Vuelve a intentarlo cuando tengas cobertura.</p><button class="btn pri" onclick="location.reload()">Reintentar</button>`);
+  } else if (mode === 'stuck') {
+    authShell(`<h1>No consigo arrancar</h1><p class="muted">La conexión con la nube no responde. Prueba con otra red (wifi o datos) o repara la app: se borra la copia guardada de la app, no vuestros datos.</p><div class="row"><button class="btn pri" onclick="location.reload()">Reintentar</button><button class="btn" onclick="repairApp()">Reparar app</button></div>`);
   } else if (mode === 'nolib') {
     authShell(`<h1>Falta conexión</h1><p class="muted">No se ha podido cargar la conexión con la nube. Abre la app con conexión al menos una vez.</p><button class="btn pri" onclick="location.reload()">Reintentar</button>`);
   } else if (mode === 'newpass') {
@@ -1755,7 +1780,7 @@ async function enter(st) {
 async function afterLogin(user) {
   S.me.uid = user.id; S.me.email = user.email;
   let st = null;
-  try { const { data, error } = await sb.rpc('my_status'); if (error) throw error; st = data; await DB.put('meta', { ...st, uid: user.id }, 'status').catch(() => {}); }
+  try { const r = await withTimeout(sb.rpc('my_status'), 7000); if (r === TIMEOUT) throw new Error('timeout'); const { data, error } = r; if (error) throw error; st = data; await DB.put('meta', { ...st, uid: user.id }, 'status').catch(() => {}); }
   catch (e) { const c = await cachedStatus(); if (c && c.uid === user.id) st = c; }
   if (!st) return renderAuth('offline');
   if (!st.member) return renderAuth('join', st);
@@ -1774,16 +1799,52 @@ function startApp() {
   if (!history.state) history.replaceState(V, '');
   render(); hideSplash();
 }
+// Nada del arranque puede quedarse esperando para siempre (cobertura mala, bloqueos del navegador…)
+const TIMEOUT = Symbol('timeout');
+const withTimeout = (p, ms) => Promise.race([p, new Promise(res => setTimeout(() => res(TIMEOUT), ms))]);
+// Sesión guardada en el móvil, para entrar sin conexión si la nube no contesta
+function storedUser() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (/^sb-.*-auth-token$/.test(k)) { const v = JSON.parse(localStorage.getItem(k)); const u = v && (v.user || (v.currentSession && v.currentSession.user)); if (u && u.id) return u; }
+    }
+  } catch (e) {}
+  return null;
+}
 async function boot() {
-  await loadLocal();
+  const ok = await withTimeout(loadLocal().then(() => true, () => false), 4000);
+  if (ok !== true) { S.items = S.items || new Map(); S.outbox = S.outbox || []; S.accounts = S.accounts || []; }
   onChange = handleChange;
   if (!REMOTE) { await ensureLocalBand(); return startApp(); }
   if (!window.supabase || !window.supabase.createClient) return renderAuth('nolib');
-  sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+  sb = window.supabase.createClient(CFG.url, CFG.key, { auth: {
+    persistSession: true, autoRefreshToken: true, detectSessionInUrl: true,
+    lock: async (name, wait, fn) => fn() // sin bloqueo entre pestañas: en Android a veces se quedaba colgado
+  } });
   sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') setTimeout(() => renderAuth('newpass'), 0); });
-  const { data } = await sb.auth.getSession();
-  if (!data.session) return renderAuth('login');
+  const r = await withTimeout(sb.auth.getSession().catch(() => TIMEOUT), 6000);
+  if (r === TIMEOUT) {
+    // La nube no contesta: si ya habías entrado en este móvil, abrimos con lo guardado
+    const u = storedUser(); const c = await cachedStatus();
+    if (u && c && c.uid === u.id && c.member) { S.me.uid = u.id; S.me.email = u.email; toast('Sin conexión con la nube: trabajando con lo guardado'); return enter(c); }
+    return renderAuth('stuck');
+  }
+  const { data } = r;
+  if (!data || !data.session) return renderAuth('login');
   await afterLogin(data.session.user);
 }
+async function repairApp() {
+  try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch (e) {}
+  try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
+  location.reload();
+}
+// Si a los 15 s seguimos en la pantalla de inicio, ofrecemos salida
+setTimeout(() => {
+  const sp = $('#splash'); if (!sp || sp.classList.contains('out') || $('#spHelp')) return;
+  const d = document.createElement('div'); d.id = 'spHelp'; d.className = 'sphelp';
+  d.innerHTML = `<p>Está tardando más de la cuenta…</p><div class="row" style="justify-content:center"><button class="btn pri" onclick="location.reload()">Reintentar</button><button class="btn" onclick="repairApp()">Reparar app</button></div>`;
+  sp.appendChild(d);
+}, 15000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-boot();
+boot().catch(e => { console.error(e); renderAuth('stuck'); });
